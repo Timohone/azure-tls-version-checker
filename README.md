@@ -1,65 +1,87 @@
 # Azure TLS Version Report Script
 
-## Overview
+This PowerShell script reads the configured minimum TLS version of Azure resources in all subscriptions you can see in a tenant. It writes a CSV and an HTML report.
 
-This PowerShell script generates a report on the configured TLS versions of various Azure services across all subscriptions and resource groups in a tenant. It automates the process by iterating through all subscriptions and resource groups, requiring no manual input.
+The script only sends GET requests to Azure Resource Manager. It changes nothing in Azure.
 
-The script outputs two reports:
-- **CSV**: A detailed table of TLS configurations.
-- **HTML**: A formatted HTML file with easy-to-read color-coded TLS compliance information.
+**Test status:** The script was checked with the PowerShell parser and with mocked Azure responses, on PowerShell 5.1 and 7. This version has not been run against a live tenant yet. Compare the first report with a few resources in the portal.
 
-## Supported Azure Services
+## What it checks
 
-The script collects TLS configuration data for the following Azure services:
+| Service | Setting |
+| --- | --- |
+| App Service, Function Apps, Logic Apps (Standard) | `minTlsVersion` and `scmMinTlsVersion`, also for deployment slots |
+| Storage accounts | `minimumTlsVersion` |
+| Azure SQL servers, SQL Managed Instances | `minimalTlsVersion` |
+| PostgreSQL flexible server | server parameter `ssl_min_protocol_version` |
+| MySQL flexible server | server parameter `tls_version`, lowest version in the list |
+| Azure Cache for Redis, Redis Enterprise / Managed Redis | `minimumTlsVersion` |
+| Cosmos DB | `minimalTlsVersion` |
+| Service Bus, Event Hubs | `minimumTlsVersion` |
+| API Management | TLS 1.0 and 1.1 switches on the client side of the gateway |
+| Application Gateway | `minProtocolVersion` or the predefined policy, also for SSL profiles |
+| Front Door Standard/Premium | `minimumTlsVersion` of each custom domain |
+| Front Door (classic) | `minimumTlsVersion` of each frontend endpoint |
+| Key Vault | No such setting. Listed as `Not configurable`. |
 
-- Azure App Service
-- Azure Storage Accounts
-- Azure SQL Database
-- Azure Key Vault
-- Azure Application Gateway
-- Azure Front Door
-- Azure API Management
-- Azure Load Balancer
-- Azure Virtual Network Gateway
-- Azure SignalR Service
-- Azure Redis Cache
-- Azure Service Bus
-- Azure Kubernetes Service
+All other services are not checked. CDN profiles without Front Door are listed as `Unknown`.
 
-## Features
+## Status values
 
-- **Automated Iteration:** Automatically iterates through all subscriptions and resource groups in the tenant.
-- **Comprehensive Reports:** Provides CSV and HTML reports for easy analysis and sharing.
-- **TLS Compliance Checking:** Highlights resources using insecure TLS versions (e.g., TLS 1.0, 1.1).
-- **Error Handling:** Gracefully handles missing data and inaccessible resources.
+| Status | Meaning |
+| --- | --- |
+| `OK` | The minimum is TLS 1.2 or later |
+| `Below 1.2` | The minimum is TLS 1.0 or 1.1 |
+| `Unknown` | No value is set, the value isn't recognised, or the read failed |
+| `Not configurable` | The service has no minimum TLS setting |
+
+Failed reads get their own row with the error in the `ReadError` column. The script also prints how many reads failed.
+
+## Limits
+
+- The script reads settings. It doesn't show which TLS version clients really use.
+- Azure leaves out resources you have no access to, without an error. Use an account with Reader on every subscription you want to check.
+- Some services no longer accept TLS 1.0 and 1.1, even if an old value is still set. The report shows the value that is set.
 
 ## Requirements
 
-- **PowerShell**: PowerShell 5.1 or later (PowerShell Core is recommended for cross-platform support).
-- **Azure PowerShell Module**: Ensure the `Az` module is installed and up to date.
-  ```powershell
-  Install-Module -Name Az -AllowClobber -Scope CurrentUser
-  ```
-## Usage
-### Clone this repository:
-
-```bash
-git clone <repository-url>
-cd <repository-directory>
-```
-
-### Run the script:
+- PowerShell 5.1 or later
+- The `Az.Accounts` module
+- The Reader role on the subscriptions
 
 ```powershell
+Install-Module -Name Az.Accounts -Scope CurrentUser
+```
+
+## Usage
+
+```bash
+git clone https://github.com/Timohone/azure-tls-version-checker
+cd azure-tls-version-checker
+```
+
+```powershell
+Connect-AzAccount
 ./AuditAzureTlsVersions.ps1
 ```
 
-### Locate the output reports in the current directory:
+If you aren't signed in, the script starts the sign-in.
 
-```
-AzureTLSReport.csv
-AzureTLSReport.html
+| Parameter | Meaning |
+| --- | --- |
+| `-TenantId` | Tenant to check. Default: the tenant of the current Az context. |
+| `-SubscriptionId` | One or more subscription IDs. Default: all you can see in the tenant. |
+| `-OutputDirectory` | Existing folder for the reports. Default: the current directory. |
+| `-PassThru` | Also returns the rows as objects. |
+
+The script writes `AzureTLSReport.csv` and `AzureTLSReport.html` and overwrites older reports with the same name.
+
+```powershell
+Import-Csv ./AzureTLSReport.csv |
+    Where-Object { $_.Status -in "Below 1.2", "Unknown" } |
+    Sort-Object SubscriptionName, Service
 ```
 
-### Author
+## Author
+
 Timo Haldi
